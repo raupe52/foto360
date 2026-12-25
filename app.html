@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<title>360° Link</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#10222b">
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10222b;color:#f3f7f8;font:17px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:20px 16px 48px}
+h1{font-size:28px;line-height:1.1;margin:4px 0 16px}h2{font-size:20px;margin:36px 0 10px}
+p{margin:0 0 14px}a{color:#8fdcf0}[hidden]{display:none!important}
+button,.pick{display:block;width:100%;min-height:52px;padding:13px 16px;border:0;border-radius:14px;background:#f5c542;color:#1b1600;font:600 17px/1.4 system-ui,sans-serif;text-align:center;cursor:pointer;margin:0 0 12px}
+button.b{background:#24424f;color:#f3f7f8}button:disabled{opacity:.5}
+:focus-visible,.pick:focus-within{outline:3px solid #fff;outline-offset:2px}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+canvas{display:block;width:100%;height:min(56vh,460px);border-radius:14px;touch-action:none;cursor:grab;background:#0a171d;margin-bottom:10px}
+label{display:block;margin:0 0 6px}
+input[type=text],input[type=password]{width:100%;min-height:50px;padding:10px 14px;border:1px solid #57798a;border-radius:12px;background:#0a171d;color:#fff;font:17px system-ui,sans-serif;margin-bottom:14px}
+#msg{min-height:26px;margin:4px 0 14px}#msg.err{color:#ffb4a5}
+ol{padding-left:22px;margin:0 0 16px}li{margin-bottom:8px}
+.item{display:grid;grid-template-columns:84px 1fr;gap:12px;align-items:center;padding:12px 0;border-top:1px solid #2d4c59}
+.item img{width:84px;height:84px;object-fit:cover;border-radius:10px;display:block}
+.item div div{display:flex;gap:8px;margin-top:6px}.item button{min-height:44px;padding:8px;font-size:15px;margin:0}
+</style></head><body><main>
+<h1>360° Link</h1>
+<section id="setup" hidden>
+<p>Einmal einrichten: Die App braucht einen GitHub-Schlüssel, damit sie Fotos in dein Repository legen darf.</p>
+<ol><li><a id="tl" target="_blank" rel="noopener">Schlüssel bei GitHub anlegen</a></li>
+<li>Expiration: möglichst lang wählen</li>
+<li>Repository access: „Only select repositories“ und dort nur <b id="rn"></b></li>
+<li>Permissions: „Contents“ auf „Read and write“</li>
+<li>„Generate token“, kopieren und hier einfügen</li></ol>
+<form id="tf"><label for="tok">GitHub-Schlüssel</label><input id="tok" type="password" autocomplete="off" placeholder="github_pat_…"><button>Speichern</button></form>
+<p>Der Schlüssel bleibt in diesem Browser. Bitte niemandem schicken.</p>
+</section>
+<section id="make" hidden>
+<label class="pick"><span id="pt">360°-Foto auswählen</span><input id="file" type="file" accept="image/*"></label>
+<div id="ed" hidden>
+<canvas id="c" tabindex="0" aria-label="Vorschau"></canvas>
+<p>Wische zu der Ansicht, mit der das Foto starten soll.</p>
+<button id="up">Link erstellen</button>
+</div>
+<div id="done" hidden>
+<label for="txt">Text dazu</label><input id="txt" type="text" value="360°-Foto: Link antippen und durch Wischen umsehen">
+<button id="sh">Bild und Link teilen</button><button id="cp" class="b">Nur Link kopieren</button>
+</div>
+</section>
+<div id="msg" role="status"></div>
+<section id="ls" hidden><h2>Meine Links</h2><div id="list"></div></section>
+<button id="chg" class="b" style="margin-top:32px" hidden>GitHub-Schlüssel ändern</button>
+</main>
+<script src="pano.js"></script>
+<script>{
+const $=i=>document.getElementById(i);
+const owner=location.hostname.split('.')[0],repo=location.pathname.split('/')[1],API=`https://api.github.com/repos/${owner}/${repo}/contents/fotos/`;
+const base=location.origin+location.pathname.replace(/[^/]*$/,'');
+const get=k=>{try{return localStorage.getItem('foto360.'+k)}catch{return null}};
+const set=(k,v)=>localStorage.setItem('foto360.'+k,v);
+let items=[];try{items=JSON.parse(get('items'))||[]}catch{}
+let pano,jpeg,cur;
+const say=(t,err)=>{$('msg').textContent=t;$('msg').className=err?'err':''};
+const link=i=>`${base}#${i.id}.${i.key}.${i.yaw}`;
+const hex=n=>[...crypto.getRandomValues(new Uint8Array(n))].map(x=>x.toString(16).padStart(2,'0')).join('');
+const blobOf=(c,q)=>new Promise((r,j)=>c.toBlob(b=>b?r(b):j(new Error('Das Foto konnte nicht verarbeitet werden.')),'image/jpeg',q));
+const dataUrl=b=>new Promise((r,j)=>{const f=new FileReader;f.onload=()=>r(f.result);f.onerror=j;f.readAsDataURL(b)});
+const show=()=>{const t=!!get('token');$('setup').hidden=t;$('make').hidden=!t;$('chg').hidden=!t;$('rn').textContent=repo;
+ $('tl').href='https://github.com/settings/personal-access-tokens/new?name=foto360&contents=write'};
+const gh=async(id,o={})=>{
+ let r;try{r=await fetch(API+id+'.bin',{cache:'no-store',...o,headers:{Authorization:'Bearer '+get('token'),Accept:'application/vnd.github+json'}})}
+ catch{throw new Error('Keine Verbindung zu GitHub. Bitte noch einmal versuchen.')}
+ if(r.status===401)throw new Error('Der GitHub-Schlüssel ist ungültig oder abgelaufen. Unten auf „GitHub-Schlüssel ändern“ tippen.');
+ if(r.status===403||(r.status===404&&o.method==='PUT'))throw new Error('GitHub lässt das nicht zu. Hat der Schlüssel „Contents: Read and write“ für '+repo+'?');
+ if(!r.ok&&r.status!==404)throw new Error('GitHub meldet Fehler '+r.status+'. Bitte noch einmal versuchen.');
+ return r};
+const busy=async(b,f)=>{b.disabled=true;try{await f()}catch(e){say(e.message,true)}finally{b.disabled=false}};
+
+const open=async f=>{
+ say('Foto wird vorbereitet …');$('done').hidden=true;$('ed').hidden=true;jpeg=null;
+ let bm;try{bm=await createImageBitmap(f)}catch{return say('Dieses Bild lässt sich nicht öffnen. Bitte ein JPG wählen.',true)}
+ if(Math.abs(bm.width/bm.height-2)>.03){say(`Das ist kein ganzes 360°-Foto: Es ist ${bm.width} × ${bm.height} Pixel groß, die Breite müsste genau doppelt so groß sein wie die Höhe.`,true);return}
+ // neu speichern: begrenzt die Größe und entfernt Standortdaten
+ const c=document.createElement('canvas');c.width=Math.min(6080,bm.width);c.height=Math.round(c.width/2);c.getContext('2d').drawImage(bm,0,0,c.width,c.height);bm.close();
+ try{jpeg=await blobOf(c,.85);$('ed').hidden=false;pano=pano||Pano($('c'));pano.setYaw(0);pano.setImage(c)}catch(e){$('ed').hidden=true;return say(e.message,true)}
+ $('pt').textContent='Anderes Foto auswählen';say(`${c.width} × ${c.height} Pixel, ${(jpeg.size/1e6).toFixed(1).replace('.',',')} MB`)};
+
+const snap=()=>{ // Vorschaubild aus der gewählten Ansicht
+ const s=$('c'),c=document.createElement('canvas');c.width=1200;c.height=900;const x=c.getContext('2d');
+ const k=Math.max(1200/s.width,900/s.height),w=s.width*k,h=s.height*k;x.drawImage(s,(1200-w)/2,(900-h)/2,w,h);
+ x.fillStyle='#10222bdd';x.beginPath();x.arc(600,450,100,0,7);x.fill();x.fillStyle='#fff';x.font='700 58px system-ui,sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText('360°',610,455);return c};
+
+$('up').onclick=()=>busy($('up'),async()=>{
+ say('Foto wird hochgeladen …');
+ const pic=snap(),it={id:hex(6),key:hex(16),yaw:pano.yawDeg(),t:Date.now()};
+ const iv=crypto.getRandomValues(new Uint8Array(12)),k=await crypto.subtle.importKey('raw',Uint8Array.from(it.key.match(/../g),x=>parseInt(x,16)),'AES-GCM',false,['encrypt']);
+ const enc=new Blob([iv,await crypto.subtle.encrypt({name:'AES-GCM',iv},k,await jpeg.arrayBuffer())]);
+ const small=document.createElement('canvas');small.width=480;small.height=360;small.getContext('2d').drawImage(pic,0,0,480,360);
+ it.pic=await dataUrl(await blobOf(small,.7));
+ await gh(it.id,{method:'PUT',body:JSON.stringify({message:'Foto',content:(await dataUrl(enc)).split(',')[1]})});
+ cur={it,file:new File([await blobOf(pic,.85)],'360-Foto.jpg',{type:'image/jpeg'})};
+ items.unshift(it);$('ed').hidden=true;$('done').hidden=false;
+ try{set('items',JSON.stringify(items));say('Fertig. Der Link funktioniert schon.')}catch{say('Der Link ist fertig, passt aber nicht mehr in die Liste. Bitte gleich teilen.',true)}
+ list()});
+
+const copy=async i=>{try{await navigator.clipboard.writeText(link(i));say('Link kopiert.')}catch{say(link(i))}};
+const share=async(i,file)=>{
+ const l=link(i),text=$('txt').value.trim()+'\n'+l,d={files:[file],text};
+ try{if(navigator.canShare&&navigator.canShare(d))await navigator.share(d);else if(navigator.share)await navigator.share({text});else await copy(i)}
+ catch(e){if(e.name!=='AbortError')await copy(i)}};
+$('sh').onclick=()=>share(cur.it,cur.file);
+$('cp').onclick=()=>copy(cur.it);
+
+const toFile=u=>{const b=atob(u.split(',')[1]);return new File([Uint8Array.from(b,x=>x.charCodeAt(0))],'360-Foto.jpg',{type:'image/jpeg'})};
+const list=()=>{$('ls').hidden=!items.length;$('list').replaceChildren(...items.map(i=>{
+ const d=document.createElement('div');d.className='item';
+ const a=document.createElement('a'),im=new Image;a.href=link(i);a.target='_blank';im.src=i.pic;im.alt='Foto ansehen';a.append(im);
+ const r=document.createElement('div'),row=document.createElement('div');r.append(new Date(i.t).toLocaleString('de-AT',{dateStyle:'medium',timeStyle:'short'}),row);
+ const s=document.createElement('button');s.textContent='Teilen';s.onclick=()=>share(i,toFile(i.pic));
+ const x=document.createElement('button');x.className='b';x.textContent='Löschen';let sure=0;
+ x.onclick=()=>{if(!sure){sure=1;x.textContent='Wirklich?';setTimeout(()=>{sure=0;x.textContent='Löschen'},4000);return}
+  busy(x,async()=>{const g=await gh(i.id);if(g.ok)await gh(i.id,{method:'DELETE',body:JSON.stringify({message:'Foto entfernt',sha:(await g.json()).sha})});
+   items=items.filter(y=>y!==i);set('items',JSON.stringify(items));if(cur&&cur.it===i)$('done').hidden=true;list();say('Gelöscht. Der Link hört in wenigen Minuten auf zu funktionieren.')})};
+ row.append(s,x);d.append(a,r);return d}))};
+
+$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)open(f)};
+$('tf').onsubmit=e=>{e.preventDefault();const t=$('tok').value.trim();if(!t)return;try{set('token',t);$('tok').value='';say('Gespeichert.');show();shared()}catch{say('Der Browser erlaubt kein Speichern (privater Modus?).',true)}};
+$('chg').onclick=()=>{$('setup').hidden=false;$('chg').hidden=true;$('setup').scrollIntoView()};
+// Foto, das über „Teilen“ aus Google Fotos kommt
+const shared=async()=>{if(!location.search.includes('geteilt')||!get('token'))return;
+ const c=await caches.open('geteilt'),r=await c.match('foto');history.replaceState(null,'','app.html');if(r){await c.delete('foto');open(await r.blob())}else say('Das Foto ist nicht angekommen. Bitte hier auswählen.',true)};
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+show();list();shared();
+}</script></body></html>

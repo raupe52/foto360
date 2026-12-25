@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<title>360°-Foto</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta property="og:title" content="360°-Foto">
+<meta property="og:description" content="Antippen und durch Wischen umsehen">
+<meta property="og:image" content="https://raupe52.github.io/foto360/icon-512.png">
+<link rel="icon" href="icon-192.png">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#10222b;overscroll-behavior:none}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none;cursor:grab;display:block}
+#hint{position:fixed;left:16px;right:16px;bottom:28px;margin:auto;width:fit-content;padding:10px 18px;border-radius:24px;background:#10222bd9;color:#fff;font:16px/1.4 system-ui,sans-serif;pointer-events:none;transition:opacity .5s;text-align:center}
+</style></head><body>
+<canvas id="c" tabindex="0" role="img" aria-label="360-Grad-Foto. Mit den Pfeiltasten umsehen."></canvas>
+<div id="hint" role="status">Foto wird geladen …</div>
+<script src="pano.js"></script>
+<script>{
+const hint=document.getElementById('hint');
+const m=location.hash.match(/^#([0-9a-f]{12})\.([0-9a-f]{32})\.(\d{1,3})$/);
+const say=t=>{hint.textContent=t;hint.style.opacity=1};
+const load=async()=>{
+ const [,id,key,yaw]=m,owner=location.hostname.split('.')[0],repo=location.pathname.split('/')[1];
+ let r;
+ // raw ist sofort nach dem Hochladen da, die Pages-Kopie erst nach etwa einer Minute
+ for(const u of [`https://raw.githubusercontent.com/${owner}/${repo}/HEAD/fotos/${id}.bin`,`fotos/${id}.bin`]){
+  try{r=await fetch(u);if(r.ok)break}catch{r=null}}
+ if(!r)throw new Error('Keine Verbindung. Bitte später noch einmal öffnen.');
+ if(!r.ok)throw new Error(r.status===404?'Dieses Foto gibt es nicht mehr.':'Das Foto ist gerade nicht erreichbar. Bitte später noch einmal öffnen.');
+ const all=Number(r.headers.get('content-length')),parts=[];let n=0;
+ const rd=r.body.getReader();
+ for(;;){const {done,value}=await rd.read();if(done)break;parts.push(value);n+=value.length;if(all)say(`Foto wird geladen … ${Math.min(100,Math.round(n/all*100))} %`)}
+ const buf=await new Blob(parts).arrayBuffer();
+ const k=await crypto.subtle.importKey('raw',Uint8Array.from(key.match(/../g),x=>parseInt(x,16)),'AES-GCM',false,['decrypt']);
+ let jpg;try{jpg=await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.slice(0,12)},k,buf.slice(12))}catch{throw new Error('Der Link ist unvollständig.')}
+ const img=new Image();img.src=URL.createObjectURL(new Blob([jpg],{type:'image/jpeg'}));await img.decode();
+ Pano(document.getElementById('c'),{yaw:yaw*Math.PI/180,spin:true,onTouch:()=>{hint.style.opacity=0}}).setImage(img);
+ URL.revokeObjectURL(img.src);say('Wischen zum Umsehen');
+};
+addEventListener('hashchange',()=>location.reload());
+if(!location.hash)location.replace('app.html');
+else if(!m)say('Der Link ist unvollständig.');
+else load().catch(e=>say(e.message));
+}</script></body></html>
